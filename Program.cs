@@ -23,7 +23,7 @@ namespace Win11Builder
 {
     static class Program
     {
-        public const string Version = "1.13";
+        public const string Version = "1.14";
 
         [DllImport("user32.dll")]
         static extern bool SetProcessDPIAware();
@@ -110,6 +110,7 @@ namespace Win11Builder
         public string LangDir = "", WifiXml;
         public List<string> RtFiles = new List<string>();
         public string RtCmd, AppCmd, AppTarget;
+        public bool RtPreLogon;
         public List<RegOp> RegOps = new List<RegOp>();
         public List<string> Features = new List<string>();
         public List<string> Appx = new List<string>();
@@ -236,6 +237,8 @@ namespace Win11Builder
         };
 
         public static RtDef Get(string k) { return All.FirstOrDefault(d => d.Key == k); }
+        public const string CmdFile = @"C:\Windows\Setup\Scripts\W11B\Runtimes\CaiRuntime.cmd";
+        public const string DoneFile = @"C:\Windows\Setup\Scripts\W11B\Runtimes\W11B.done";
 
         public static string Dir { get { return DirOf("runtimes"); } }
 
@@ -283,6 +286,8 @@ namespace Win11Builder
             b.AppendLine("title Dang cai phan mem nen (C++, Java, Python, .NET)...");
             b.AppendLine("set \"D=%~dp0\"");
             b.AppendLine("set \"LOG=C:\\Windows\\Setup\\Scripts\\W11B\\Runtimes.log\"");
+            b.AppendLine("if exist \"%D%W11B.done\" exit /b 0");
+            b.AppendLine(">>\"%LOG%\" echo ==== %date% %time% bat dau (%USERNAME%)");
             foreach (var d in list)
             {
                 b.AppendLine("echo Dang cai: " + Path.GetFileNameWithoutExtension(d.File) + " ...");
@@ -290,6 +295,7 @@ namespace Win11Builder
                 b.AppendLine(InstallLine(d));
                 b.AppendLine(">>\"%LOG%\" echo %date% %time% Xong: " + d.File + " - ma thoat %errorlevel%");
             }
+            b.AppendLine(">\"%D%W11B.done\" echo %date% %time%");
             b.AppendLine("del /f /q \"%D%*.exe\" \"%D%*.msi\" >nul 2>&1");
             b.AppendLine("exit /b 0");
             return b.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n");
@@ -695,7 +701,7 @@ namespace Win11Builder
             b.AppendLine("      </FirstLogonCommands>");
         }
 
-        public static string Build(UaSettings u, List<string[]> cmds)
+        public static string Build(UaSettings u, List<string[]> cmds, List<string> spExtra = null)
         {
             var b = new StringBuilder();
             b.AppendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
@@ -751,6 +757,7 @@ namespace Win11Builder
             // Wi-Fi KHÔNG nạp ở specialize (nếu nạp, máy có mạng trong OOBE -> OOBE tự kiểm tra/tải cập nhật).
             // Wi-Fi chỉ nạp + kết nối ở FirstLogon, sau khi đã vào Desktop.
             if (u.NoOobeUpdate) sp.AddRange(UaSettings.WuBlockCmds);
+            if (spExtra != null) sp.AddRange(spExtra);
             if (sp.Count > 0)
             {
                 b.AppendLine("    <component name=\"Microsoft-Windows-Deployment\" " + Comp + ">");
@@ -1604,6 +1611,7 @@ namespace Win11Builder
         Dictionary<string, Label> rtStatus = new Dictionary<string, Label>();
         Dictionary<string, Button> rtBtns = new Dictionary<string, Button>();
         HashSet<string> rtBusy = new HashSet<string>();
+        CheckBox chRtPre;
         Button btnExport, btnRufus;
         TextBox tbFonts;
         HashSet<string> appxSel = AppCatalog.Defaults();
@@ -1844,6 +1852,13 @@ namespace Win11Builder
             opts.Controls.AddRange(new Control[] { cbOptimize, cbCleanup, lblIsoTool });
             t5.Controls.Add(opts, 0, 1);
             t5.SetColumnSpan(opts, 3);
+            var tools = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Padding.Empty };
+            btnAdk = Button("Tải và cài Windows ADK", (s, e) => InstallAdk());
+            btnRufusDl = Button("Tải Rufus mới nhất", (s, e) => RufusDownloadOnly());
+            lblRufus = new Label { AutoSize = true, ForeColor = Color.DimGray, UseMnemonic = false, Margin = new Padding(Ui.S(3), Ui.S(9), Ui.S(24), Ui.S(2)) };
+            tools.Controls.AddRange(new Control[] { btnAdk, btnRufusDl, lblRufus });
+            t5.Controls.Add(tools, 0, 2);
+            t5.SetColumnSpan(tools, 3);
             addRow(Group("5. Xuất bộ cài", t5), false);
 
             // Actions
@@ -2975,6 +2990,13 @@ namespace Win11Builder
             bar.Controls.Add(Button("Tải các mục đã chọn", (s, e) =>
                 RtDownload(RtCatalog.All.Where(d => !d.FromIso && rtChecks[d.Key].Checked && !File.Exists(RtCatalog.PathOf(d))).ToArray())));
             bar.Controls.Add(Button("Mở thư mục runtimes", (s, e) => { try { Process.Start(RtCatalog.Dir); } catch { } }));
+            chRtPre = new CheckBox
+            {
+                Text = "Cài sẵn trong lúc cài Windows (vào Desktop là có, không phải chờ)", AutoSize = true, Checked = true,
+                Margin = new Padding(Ui.S(12), Ui.S(9), Ui.S(3), Ui.S(3))
+            };
+            tip2.SetToolTip(chRtPre, "Cài ở bước specialize (khi bật autounattend) và SetupComplete.cmd — chạy bằng quyền SYSTEM trước màn hình đăng nhập.\nNếu vì lý do nào đó chưa cài được, tool tự cài lại ở lần đăng nhập đầu.");
+            bar.Controls.Add(chRtPre);
             t.Controls.Add(bar, 0, r);
             t.SetColumnSpan(bar, 4);
             RtRefresh();
@@ -3101,6 +3123,7 @@ namespace Win11Builder
             autoAppRel = cfg.Get("autoapp");
             cbArgs.Text = cfg.Get("autoapp_args");
             chAppNet.Checked = cfg.Get("autoapp_net", "1") == "1";
+            chRtPre.Checked = cfg.Get("rt_prelogon", "1") == "1";
             RefreshAutoApp();
             foreach (var k in cfg.Get("rt_on").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
                 if (rtChecks.ContainsKey(k.Trim()) && !RtCatalog.Get(k.Trim()).FromIso) rtChecks[k.Trim()].Checked = true;
@@ -3143,6 +3166,7 @@ namespace Win11Builder
             cfg.Set("autoapp", autoAppRel);
             cfg.Set("autoapp_args", cbArgs.Text.Trim());
             cfg.Set("autoapp_net", chAppNet.Checked ? "1" : "0");
+            cfg.Set("rt_prelogon", chRtPre.Checked ? "1" : "0");
             cfg.Set("rt_on", string.Join(",", RtCatalog.All.Where(d => !d.FromIso && rtChecks[d.Key].Checked).Select(d => d.Key)));
             cfg.Set("tweaks_set", "1");
             cfg.Set("tweaks", string.Join(",", tweakOn));
@@ -3170,7 +3194,9 @@ namespace Win11Builder
         void UpdateIsoToolLabel()
         {
             string osc = FindOscdimg();
-            lblIsoTool.Text = osc != null ? "Tạo ISO bằng: oscdimg (Windows ADK)" : "Tạo ISO bằng: IMAPI2 có sẵn của Windows";
+            lblIsoTool.Text = osc != null ? "Tạo ISO bằng: oscdimg (Windows ADK)" : "Tạo ISO bằng: IMAPI2 có sẵn của Windows (cài ADK để dùng oscdimg)";
+            if (btnAdk != null) btnAdk.Visible = osc == null;
+            UpdateRufusLabel();
         }
 
         // ---------- chọn file ----------
@@ -3302,6 +3328,7 @@ namespace Win11Builder
                 FindLangPackages(j.LangDir, out lp, out fods);
                 if (lp == null) { Warn("Thư mục gói tiếng Việt không có gói ngôn ngữ vi-vn.\nMở \"Ngôn ngữ Windows\" ở tab 4 để chọn lại hoặc bỏ chọn."); return; }
             }
+            var spExtra = new List<string>();
             var rtSel = RtCatalog.All.Where(d => !d.FromIso && rtChecks[d.Key].Checked).ToList();
             if (rtSel.Count > 0)
             {
@@ -3310,7 +3337,10 @@ namespace Win11Builder
                 if (rtBusy.Count > 0) { Warn("Đang tải phần mềm nền — đợi tải xong rồi build."); return; }
                 j.RtFiles = rtSel.Select(d => RtCatalog.PathOf(d)).ToList();
                 j.RtCmd = RtCatalog.InstallCmd(rtSel);
-                cmds.Add(new[] { "cmd /c \"\"C:\\Windows\\Setup\\Scripts\\W11B\\Runtimes\\CaiRuntime.cmd\"\"", "W11B Runtimes" });
+                // Dự phòng: nếu chưa cài được trước khi đăng nhập thì cài ở lần đăng nhập đầu
+                cmds.Add(new[] { "cmd /c if not exist \"" + RtCatalog.DoneFile + "\" \"" + RtCatalog.CmdFile + "\"", "W11B Runtimes" });
+                j.RtPreLogon = chRtPre.Checked;
+                if (j.RtPreLogon) spExtra.Add("cmd.exe /c \"" + RtCatalog.CmdFile + "\"");
             }
             if (autoAppRel != "")
             {
@@ -3348,7 +3378,7 @@ namespace Win11Builder
                 }
                 if (ua.EditionKey() == null)
                     Log("Cảnh báo: không có key cài đặt chung cho \"" + ua.Edition + "\" — Windows có thể vẫn hỏi key.", Color.DarkOrange);
-                j.UnattendXml = Unattend.Build(ua, cmds);
+                j.UnattendXml = Unattend.Build(ua, cmds, spExtra);
                 j.UnattendDesc = ua.Summary() + (cmds.Count > 0 ? " · " + cmds.Count + " lệnh lần đầu đăng nhập" : "");
             }
             else if (cmds.Count > 0)
@@ -3618,6 +3648,16 @@ namespace Win11Builder
                         Directory.CreateDirectory(sd);
                         foreach (var f in j.RtFiles) File.Copy(f, Path.Combine(sd, Path.GetFileName(f)), true);
                         File.WriteAllText(Path.Combine(sd, "CaiRuntime.cmd"), j.RtCmd, Encoding.ASCII);
+                        if (j.RtPreLogon)
+                        {
+                            // SetupComplete.cmd: chạy bằng quyền SYSTEM sau khi cài xong, trước màn hình đăng nhập
+                            // (Windows bỏ qua file này trên máy có key OEM trong BIOS — khi đó đã có lệnh ở bước specialize / lần đăng nhập đầu)
+                            string scDir = Path.Combine(mnt, @"Windows\Setup\Scripts");
+                            string sc = Path.Combine(scDir, "SetupComplete.cmd");
+                            string line = "if not exist \"" + RtCatalog.DoneFile + "\" call \"" + RtCatalog.CmdFile + "\"\r\n";
+                            string old = File.Exists(sc) ? File.ReadAllText(sc) : "@echo off\r\n";
+                            if (!old.Contains("CaiRuntime.cmd")) File.WriteAllText(sc, old.TrimEnd() + "\r\n" + line, Encoding.ASCII);
+                        }
                         Log("   Thêm phần mềm nền: " + string.Join(", ", j.RtFiles.Select(Path.GetFileName)));
                     }
                     if (j.AppCmd != null)
@@ -3968,6 +4008,78 @@ namespace Win11Builder
             }) { IsBackground = true }.Start();
         }
 
+        // ---------- Rufus & Windows ADK ----------
+        const string AdkUrl = "https://go.microsoft.com/fwlink/?linkid=2289980";   // Windows ADK 10.1.26100.x (bản chính cho Win 10/11 x64)
+        Label lblRufus;
+        Button btnRufusDl, btnAdk;
+
+        void UpdateRufusLabel()
+        {
+            if (lblRufus == null) return;
+            string r = FindRufus();
+            string v = cfg.Get("rufus_ver");
+            lblRufus.Text = r != null ? "Rufus: " + (v != "" ? v + " · " : "") + r : "Rufus: chưa có";
+            btnRufusDl.Text = r != null ? "Tải lại Rufus mới nhất" : "Tải Rufus mới nhất";
+        }
+
+        void RufusDownloadOnly()
+        {
+            if (busy) return;
+            busy = true;
+            SetUiBusy(true, false);
+            btnRufusDl.Enabled = false;
+            new Thread(() =>
+            {
+                try { DownloadRufus(); }
+                catch (Exception ex) { Log("Không tải được Rufus: " + ex.Message + " — tải tay ở rufus.ie rồi chép rufus.exe cạnh Win11Builder.exe.", Color.Red); UI(() => tabs.SelectedTab = tabLog); }
+                UI(() => { busy = false; SetUiBusy(false, false); btnRufusDl.Enabled = true; UpdateRufusLabel(); });
+            }) { IsBackground = true }.Start();
+        }
+
+        void InstallAdk()
+        {
+            if (busy) return;
+            if (FindOscdimg() != null) { UpdateIsoToolLabel(); return; }
+            if (MessageBox.Show(this,
+                    "Tải và cài Windows ADK (chỉ phần Deployment Tools, khoảng 100 MB) từ Microsoft?\n\n" +
+                    "Có ADK thì tool dùng oscdimg để tạo ISO: nhanh và chuẩn hơn IMAPI2.\nMáy cần có mạng, mất vài phút.",
+                    "Windows ADK", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            busy = true;
+            SetUiBusy(true, false);
+            btnAdk.Enabled = false;
+            tabs.SelectedTab = tabLog;
+            new Thread(() =>
+            {
+                try
+                {
+                    Log("■ Tải Windows ADK từ Microsoft...", Accent, true);
+                    ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                    string dir = Path.Combine(Path.GetTempPath(), "W11B_ADK");
+                    Directory.CreateDirectory(dir);
+                    string setup = Path.Combine(dir, "adksetup.exe");
+                    using (var wc = new WebClient())
+                    {
+                        wc.Headers[HttpRequestHeader.UserAgent] = "Win11Builder";
+                        wc.DownloadFile(AdkUrl, setup);
+                    }
+                    Log("Đang cài Deployment Tools (tự tải thêm khoảng 100 MB, vài phút — đừng tắt tool)...");
+                    var psi = new ProcessStartInfo(setup, "/quiet /norestart /ceip off /features OptionId.DeploymentTools /log \"" + Path.Combine(dir, "adk.log") + "\"")
+                    { UseShellExecute = false, CreateNoWindow = true };
+                    using (var p = Process.Start(psi))
+                    {
+                        while (!p.WaitForExit(15000)) Log("   ... vẫn đang cài ADK", Color.DimGray);
+                        Log("adksetup kết thúc, mã " + p.ExitCode + (p.ExitCode == 0 || p.ExitCode == 3010 ? "" : " (lỗi — xem " + Path.Combine(dir, "adk.log") + ")"),
+                            p.ExitCode == 0 || p.ExitCode == 3010 ? Color.DarkGreen : Color.Red);
+                    }
+                    string osc = FindOscdimg();
+                    if (osc != null) { Log("Đã có oscdimg: " + osc, Color.DarkGreen); UI(() => { cfg.Set("oscdimg", osc); cfg.Save(); }); }
+                    else Log("Chưa thấy oscdimg.exe sau khi cài ADK. Có thể cài tay: " + AdkUrl, Color.Red);
+                }
+                catch (Exception ex) { Log("Không cài được ADK: " + ex.Message + " — tải tay ở " + AdkUrl, Color.Red); }
+                UI(() => { busy = false; SetUiBusy(false, false); btnAdk.Enabled = true; UpdateIsoToolLabel(); });
+            }) { IsBackground = true }.Start();
+        }
+
         string DownloadRufus()
         {
             Log("■ Tải Rufus portable mới nhất từ GitHub...", Accent, true);
@@ -3991,7 +4103,9 @@ namespace Win11Builder
                     }
                 }
                 if (url == null) throw new Exception("không thấy file rufus-x.xxp.exe trong bản phát hành mới nhất");
-                string dir = Path.Combine(Config.AppDir, "tools");
+                object tg;
+                string rver = rel.TryGetValue("tag_name", out tg) ? Convert.ToString(tg) : "";
+                string dir = Config.AppDir;   // đặt rufus.exe ngay cạnh Win11Builder.exe
                 try
                 {
                     Directory.CreateDirectory(dir);
@@ -4010,7 +4124,7 @@ namespace Win11Builder
                 if (File.Exists(dst)) File.Delete(dst);
                 File.Move(tmp, dst);
                 Log("Đã tải " + name + " → " + dst, Color.DarkGreen);
-                UI(() => { cfg.Set("rufus", dst); cfg.Save(); });
+                UI(() => { cfg.Set("rufus", dst); cfg.Set("rufus_ver", rver); cfg.Save(); UpdateRufusLabel(); });
                 return dst;
             }
         }

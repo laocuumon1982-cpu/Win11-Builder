@@ -2,6 +2,11 @@
 
 Tool portable (1 file exe, chạy trên Windows 10/11 có sẵn .NET Framework 4.8) để tích hợp **driver Intel RST / VMD** và **driver Wi-Fi** vào bộ cài Windows 10/11. Bộ cài làm ra dùng được cho nhiều máy có cấu hình khác nhau.
 
+## Mới ở v1.14
+- Mục 5 có nút **Tải Rufus mới nhất**: lấy bản portable từ GitHub chính thức của Rufus, lưu `rufus.exe` ngay cạnh tool.
+- Mục 5 có nút **Tải và cài Windows ADK**: chỉ hiện khi máy chưa có ADK. Tool cài phần Deployment Tools để có oscdimg tạo ISO.
+- Phần mềm nền có tùy chọn **"Cài sẵn trong lúc cài Windows"** (mặc định bật): C++, Java, Python, .NET 4.8.1 được cài bằng quyền SYSTEM ở bước specialize (khi bật autounattend) và qua SetupComplete.cmd, trước màn hình đăng nhập. Vào Desktop là đã có. Nếu vì lý do nào đó chưa cài được, tool tự cài lại ở lần đăng nhập đầu.
+
 ## Mới ở v1.13
 - Nút **Kiểm tra cập nhật** ở góc phải trên. Mỗi lần mở tool sẽ tự kiểm tra âm thầm; có bản mới thì nút chuyển xanh lá, bấm vào để tải và tự thay file exe rồi mở lại.
 - Bỏ tên và mật khẩu Wi-Fi viết cứng trong mã nguồn. Bạn nhập 1 lần trong "Thiết lập...", tool nhớ trong `config.json` (file này không đưa lên GitHub).
