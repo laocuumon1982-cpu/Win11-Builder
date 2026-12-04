@@ -23,7 +23,7 @@ namespace Win11Builder
 {
     static class Program
     {
-        public const string Version = "1.14";
+        public const string Version = "1.15";
 
         [DllImport("user32.dll")]
         static extern bool SetProcessDPIAware();
@@ -108,13 +108,11 @@ namespace Win11Builder
         public List<string> FontFiles = new List<string>();
         public bool NetFx3, Gpedit, LangDefault;
         public string LangDir = "", WifiXml;
-        public List<string> RtFiles = new List<string>();
-        public string RtCmd, AppCmd, AppTarget;
-        public bool RtPreLogon;
+        public string AppCmd, AppTarget;
         public List<RegOp> RegOps = new List<RegOp>();
         public List<string> Features = new List<string>();
         public List<string> Appx = new List<string>();
-        public bool TouchInstall { get { return HasRst || Wifi != "" || Other != "" || Folder != "" || Script != "" || Updates != "" || Fonts != "" || WifiXml != null || NetFx3 || Gpedit || LangDir != "" || RegOps.Count > 0 || Features.Count > 0 || Appx.Count > 0 || RtFiles.Count > 0 || AppCmd != null; } }
+        public bool TouchInstall { get { return HasRst || Wifi != "" || Other != "" || Folder != "" || Script != "" || Updates != "" || Fonts != "" || WifiXml != null || NetFx3 || Gpedit || LangDir != "" || RegOps.Count > 0 || Features.Count > 0 || Appx.Count > 0 || AppCmd != null; } }
         public string[] Rst = new string[4];
         public List<int> Indexes; // null = tất cả
         public bool Optimize, Cleanup;
@@ -218,195 +216,26 @@ namespace Win11Builder
         }
     }
 
-    // ============================== PHẦN MỀM NỀN (RUNTIME) ==============================
-    class RtDef
+    // ============================== THƯ MỤC CẠNH TOOL ==============================
+    static class AppPaths
     {
-        public string Key, Name, Note, File;
-        public bool FromIso;
-    }
-
-    static class RtCatalog
-    {
-        public static readonly List<RtDef> All = new List<RtDef>
-        {
-            new RtDef { Key = "vc", Name = "Visual C++ Redistributable AIO (2005 → mới nhất, x86 + x64)", Note = "Bản gộp đủ các đời VC++ của abbodi1406 (GitHub)", File = "VisualCppRedist_AIO_x86_x64.exe" },
-            new RtDef { Key = "java", Name = "Java 8 (Eclipse Temurin JRE, x64)", Note = "Java miễn phí, chạy được app viết cho Oracle Java 8", File = "Java8_JRE_x64.msi" },
-            new RtDef { Key = "py", Name = "Python 3 mới nhất (x64)", Note = "Cài cho mọi tài khoản, tự thêm vào PATH", File = "Python3_x64.exe" },
-            new RtDef { Key = "netfx35", Name = ".NET Framework 3.5", Note = "Bật offline từ chính ISO (sources\\sxs), không cần tải. Cùng công tắc với tab 4", FromIso = true },
-            new RtDef { Key = "ndp481", Name = ".NET Framework 4.8.1 (bộ cài offline)", Note = "Win 10 (1903 trở lên) và Win 11 đã có sẵn .NET 4.8. Chọn khi app đòi 4.8.1 trên Win 10", File = "NDP481_x86_x64.exe" },
-        };
-
-        public static RtDef Get(string k) { return All.FirstOrDefault(d => d.Key == k); }
-        public const string CmdFile = @"C:\Windows\Setup\Scripts\W11B\Runtimes\CaiRuntime.cmd";
-        public const string DoneFile = @"C:\Windows\Setup\Scripts\W11B\Runtimes\W11B.done";
-
-        public static string Dir { get { return DirOf("runtimes"); } }
-
         // thư mục cạnh tool (không ghi được thì dùng %LocalAppData%\Win11Builder)
         public static string DirOf(string sub)
         {
+            string dir = Path.Combine(Config.AppDir, sub);
+            try
             {
-                string dir = Path.Combine(Config.AppDir, sub);
-                try
-                {
-                    Directory.CreateDirectory(dir);
-                    string probe = Path.Combine(dir, ".w11b");
-                    System.IO.File.WriteAllText(probe, "");
-                    System.IO.File.Delete(probe);
-                }
-                catch
-                {
-                    dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win11Builder", sub);
-                    Directory.CreateDirectory(dir);
-                }
-                return dir;
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".w11b");
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
             }
-        }
-
-        public static string PathOf(RtDef d) { return d.File == null ? null : Path.Combine(Dir, d.File); }
-
-        // Dòng lệnh cài im lặng (trong CaiRuntime.cmd, %D% = thư mục chứa bộ cài)
-        public static string InstallLine(RtDef d)
-        {
-            switch (d.Key)
+            catch
             {
-                case "vc": return "start \"\" /wait \"%D%" + d.File + "\" /ai /gm2";
-                case "java": return "start \"\" /wait msiexec /i \"%D%" + d.File + "\" /qn /norestart ADDLOCAL=FeatureMain,FeatureEnvironment,FeatureJarFileRunWith,FeatureJavaHome";
-                case "py": return "start \"\" /wait \"%D%" + d.File + "\" /quiet InstallAllUsers=1 PrependPath=1 Include_test=0 Include_launcher=1";
-                case "ndp481": return "start \"\" /wait \"%D%" + d.File + "\" /q /norestart";
+                dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Win11Builder", sub);
+                Directory.CreateDirectory(dir);
             }
-            return null;
-        }
-
-        public static string InstallCmd(List<RtDef> list)
-        {
-            var b = new StringBuilder();
-            b.AppendLine("@echo off");
-            b.AppendLine("rem Win11 Builder - cai phan mem nen (chay 1 lan o lan dang nhap dau)");
-            b.AppendLine("title Dang cai phan mem nen (C++, Java, Python, .NET)...");
-            b.AppendLine("set \"D=%~dp0\"");
-            b.AppendLine("set \"LOG=C:\\Windows\\Setup\\Scripts\\W11B\\Runtimes.log\"");
-            b.AppendLine("if exist \"%D%W11B.done\" exit /b 0");
-            b.AppendLine(">>\"%LOG%\" echo ==== %date% %time% bat dau (%USERNAME%)");
-            foreach (var d in list)
-            {
-                b.AppendLine("echo Dang cai: " + Path.GetFileNameWithoutExtension(d.File) + " ...");
-                b.AppendLine(">>\"%LOG%\" echo %date% %time% Bat dau: " + d.File);
-                b.AppendLine(InstallLine(d));
-                b.AppendLine(">>\"%LOG%\" echo %date% %time% Xong: " + d.File + " - ma thoat %errorlevel%");
-            }
-            b.AppendLine(">\"%D%W11B.done\" echo %date% %time%");
-            b.AppendLine("del /f /q \"%D%*.exe\" \"%D%*.msi\" >nul 2>&1");
-            b.AppendLine("exit /b 0");
-            return b.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n");
-        }
-
-        // Tải bộ cài mới nhất. Trả về phiên bản (nếu biết).
-        public static string Download(RtDef d, Action<int> progress)
-        {
-            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
-            string url = null, ver = "", zipUrl = null;
-            using (var wc = new WebClient())
-            {
-                wc.Headers[HttpRequestHeader.UserAgent] = "Win11Builder";
-                var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-                switch (d.Key)
-                {
-                    case "vc":
-                    {
-                        var rel = js.Deserialize<Dictionary<string, object>>(wc.DownloadString("https://api.github.com/repos/abbodi1406/vcredist/releases/latest"));
-                        object o;
-                        if (rel.TryGetValue("tag_name", out o)) ver = Convert.ToString(o);
-                        var assets = rel.TryGetValue("assets", out o) ? o as System.Collections.IEnumerable : null;
-                        if (assets != null)
-                            foreach (var a0 in assets)
-                            {
-                                var a = a0 as IDictionary<string, object>;
-                                if (a == null || !a.ContainsKey("name")) continue;
-                                string n = Convert.ToString(a["name"]), u = Convert.ToString(a["browser_download_url"]);
-                                if (Regex.IsMatch(n, @"AIO.*x86_x64.*\.exe$", RegexOptions.IgnoreCase) && url == null) url = u;
-                                else if (Regex.IsMatch(n, @"AIO.*x86_x64.*\.zip$", RegexOptions.IgnoreCase) && zipUrl == null) zipUrl = u;
-                            }
-                        if (url == null && zipUrl == null) throw new Exception("không thấy file VisualCppRedist_AIO_x86_x64 trong bản phát hành mới nhất");
-                        break;
-                    }
-                    case "java":
-                    {
-                        var arr = js.Deserialize<object[]>(wc.DownloadString("https://api.adoptium.net/v3/assets/latest/8/hotspot?os=windows&architecture=x64&image_type=jre&vendor=eclipse"));
-                        foreach (var a0 in arr)
-                        {
-                            var a = a0 as IDictionary<string, object>;
-                            var bin = a != null && a.ContainsKey("binary") ? a["binary"] as IDictionary<string, object> : null;
-                            var inst = bin != null && bin.ContainsKey("installer") ? bin["installer"] as IDictionary<string, object> : null;
-                            if (inst == null || !inst.ContainsKey("link")) continue;
-                            url = Convert.ToString(inst["link"]);
-                            if (a.ContainsKey("release_name")) ver = Convert.ToString(a["release_name"]);
-                            break;
-                        }
-                        if (url == null) url = "https://api.adoptium.net/v3/installer/latest/8/ga/windows/x64/jre/hotspot/normal/eclipse";
-                        break;
-                    }
-                    case "py":
-                    {
-                        string html = wc.DownloadString("https://www.python.org/downloads/windows/");
-                        Version best = null;
-                        foreach (Match m in Regex.Matches(html, @"python-(3\.\d+\.\d+)-amd64\.exe"))
-                        {
-                            var v = new Version(m.Groups[1].Value);
-                            if (best == null || v > best) best = v;
-                        }
-                        if (best == null) throw new Exception("không đọc được phiên bản Python mới nhất trên python.org");
-                        ver = best.ToString();
-                        url = "https://www.python.org/ftp/python/" + ver + "/python-" + ver + "-amd64.exe";
-                        break;
-                    }
-                    case "ndp481":
-                        url = "https://go.microsoft.com/fwlink/?linkid=2203305";
-                        ver = "4.8.1";
-                        break;
-                    default: throw new Exception("mục này không cần tải");
-                }
-            }
-
-            string dst = PathOf(d), tmp = dst + ".part";
-            DownloadFile(url ?? zipUrl, tmp, progress);
-            if (url == null)
-            {
-                // bản phát hành chỉ có zip: lấy file exe ra
-                string tmp2 = tmp + ".exe";
-                using (var z = ZipFile.OpenRead(tmp))
-                {
-                    var e = z.Entries.FirstOrDefault(x => x.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
-                    if (e == null) throw new Exception("file zip không có exe");
-                    e.ExtractToFile(tmp2, true);
-                }
-                System.IO.File.Delete(tmp);
-                System.IO.File.Move(tmp2, tmp);
-            }
-            var fi = new FileInfo(tmp);
-            byte[] head = new byte[4];
-            using (var fs = System.IO.File.OpenRead(tmp)) fs.Read(head, 0, 4);
-            bool isMsi = d.File.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
-            bool okHead = isMsi ? (head[0] == 0xD0 && head[1] == 0xCF && head[2] == 0x11 && head[3] == 0xE0) : (head[0] == 'M' && head[1] == 'Z');
-            if (fi.Length < 1000000 || !okHead) { System.IO.File.Delete(tmp); throw new Exception("file tải về không hợp lệ"); }
-            if (System.IO.File.Exists(dst)) System.IO.File.Delete(dst);
-            System.IO.File.Move(tmp, dst);
-            return ver;
-        }
-
-        static void DownloadFile(string url, string dst, Action<int> progress)
-        {
-            using (var wc = new WebClient())
-            using (var done = new ManualResetEvent(false))
-            {
-                wc.Headers[HttpRequestHeader.UserAgent] = "Win11Builder";
-                Exception err = null;
-                wc.DownloadProgressChanged += (s, e) => { if (progress != null) progress(e.ProgressPercentage); };
-                wc.DownloadFileCompleted += (s, e) => { err = e.Error; done.Set(); };
-                wc.DownloadFileAsync(new Uri(url), dst);
-                done.WaitOne();
-                if (err != null) { try { System.IO.File.Delete(dst); } catch { } throw err; }
-            }
+            return dir;
         }
     }
 
@@ -1607,11 +1436,6 @@ namespace Win11Builder
         Label lblArgHint;
         Button btnApp;
         string autoAppRel = "";
-        Dictionary<string, CheckBox> rtChecks = new Dictionary<string, CheckBox>();
-        Dictionary<string, Label> rtStatus = new Dictionary<string, Label>();
-        Dictionary<string, Button> rtBtns = new Dictionary<string, Button>();
-        HashSet<string> rtBusy = new HashSet<string>();
-        CheckBox chRtPre;
         Button btnExport, btnRufus;
         TextBox tbFonts;
         HashSet<string> appxSel = AppCatalog.Defaults();
@@ -1728,7 +1552,7 @@ namespace Win11Builder
                     "SetupRST.exe / zip|*.exe;*.zip|Tất cả|*.*", RstUrls[i], "rst" + i);
             var fr = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, Ui.S(4), 0, 0) };
             fr.Controls.Add(Button("Tải tất cả RST", (s, e) => { for (int i = 0; i < 4; i++) DrvDownload("rst" + i); }));
-            fr.Controls.Add(Button("Mở thư mục driver", (s, e) => { try { Process.Start(RtCatalog.DirOf("drivers")); } catch { } }));
+            fr.Controls.Add(Button("Mở thư mục driver", (s, e) => { try { Process.Start(AppPaths.DirOf("drivers")); } catch { } }));
             lblRstSt = DrvStatusLabel();
             fr.Controls.Add(lblRstSt);
             t2.Controls.Add(fr, 0, 4);
@@ -1817,7 +1641,7 @@ namespace Win11Builder
             t4.SetColumnSpan(bUa, 2);
             cbUa.CheckedChanged += (s, e) => UpdateUaLabel();
             pAdd.Controls.Add(Group("Thư mục, app mở lần đầu, script và autounattend.xml  (chạy 1 lần ở lần đăng nhập đầu, quyền admin)", t4));
-            pAdd.Controls.Add(BuildRuntimeGroup());
+
 
             var t6 = Table("APAAAA");
             tbUpdates = DriverRow(t6, 0, "Bản cập nhật (.msu/.cab)", "Bản cập nhật|*.msu;*.cab|Tất cả|*.*", CatalogUrl);
@@ -2364,8 +2188,6 @@ namespace Win11Builder
             {
                 if (tg.Checked) tweakOn.Add(t.Key); else tweakOn.Remove(t.Key);
                 UpdateTweakCount();
-                CheckBox rc;
-                if (rtChecks.TryGetValue(t.Key, out rc) && rc.Checked != tg.Checked) rc.Checked = tg.Checked;
             };
             lb.Click += (s, e) => tg.Checked = !tg.Checked;
             tl.Controls.Add(tg, 4, 0);
@@ -2378,7 +2200,6 @@ namespace Win11Builder
         {
             tweakOn = new HashSet<string>(set.Where(k => TweakCatalog.Get(k) != null));
             foreach (var kv in twToggles) kv.Value.SetSilently(tweakOn.Contains(kv.Key));
-            foreach (var kv in rtChecks) if (RtCatalog.Get(kv.Key).FromIso) kv.Value.Checked = tweakOn.Contains(kv.Key);
             UpdateTweakCount();
             FilterTweaks();
         }
@@ -2840,7 +2661,7 @@ namespace Win11Builder
             var bt = drvBtn[key];
             var lbl = key == "wifi" ? lblWifiSt : lblRstSt;
             string sub = key == "wifi" ? @"drivers\WiFi" : @"drivers\RST_" + RstKeys[int.Parse(key.Substring(3))];
-            string dir = RtCatalog.DirOf(sub);
+            string dir = AppPaths.DirOf(sub);
             bt.Enabled = false;
             bt.Text = "...";
             new Thread(() =>
@@ -2941,135 +2762,6 @@ namespace Win11Builder
             }
         }
 
-        // ---------- phần mềm nền: C++, Java, Python, .NET ----------
-        Control BuildRuntimeGroup()
-        {
-            var t = Table("APAA");
-            int r = 0;
-            foreach (var d in RtCatalog.All)
-            {
-                var def = d;
-                var cb = new CheckBox { Text = d.Name, AutoSize = true, Anchor = AnchorStyles.Left, UseMnemonic = false, Margin = new Padding(Ui.S(3), Ui.S(5), Ui.S(12), Ui.S(3)) };
-                tip2.SetToolTip(cb, d.Note);
-                t.Controls.Add(cb, 0, r);
-                var st = new Label
-                {
-                    AutoSize = false, AutoEllipsis = true, Height = Font.Height + Ui.S(4), Anchor = AnchorStyles.Left | AnchorStyles.Right,
-                    ForeColor = Color.DimGray, UseMnemonic = false, Margin = new Padding(Ui.S(3), Ui.S(5), Ui.S(3), Ui.S(3))
-                };
-                tip2.SetToolTip(st, d.Note);
-                t.Controls.Add(st, 1, r);
-                rtChecks[d.Key] = cb;
-                rtStatus[d.Key] = st;
-                if (d.FromIso)
-                {
-                    st.Text = d.Note;
-                    cb.CheckedChanged += (s, e) =>
-                    {
-                        Toggle tg;
-                        if (twToggles.TryGetValue(def.Key, out tg) && tg.Checked != cb.Checked) tg.Checked = cb.Checked;
-                        else if (!twToggles.ContainsKey(def.Key)) { if (cb.Checked) tweakOn.Add(def.Key); else tweakOn.Remove(def.Key); }
-                    };
-                }
-                else
-                {
-                    var bt = Button("Tải", (s, e) => RtDownload(new[] { def }), 70);
-                    t.Controls.Add(bt, 2, r);
-                    rtBtns[d.Key] = bt;
-                    var lk = new LinkLabel { Text = "Xóa", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(Ui.S(6), Ui.S(3), Ui.S(3), Ui.S(3)) };
-                    lk.LinkClicked += (s, e) =>
-                    {
-                        try { File.Delete(RtCatalog.PathOf(def)); } catch { }
-                        RtRefresh();
-                    };
-                    t.Controls.Add(lk, 3, r);
-                }
-                r++;
-            }
-            var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, Ui.S(4), 0, 0) };
-            bar.Controls.Add(Button("Tải các mục đã chọn", (s, e) =>
-                RtDownload(RtCatalog.All.Where(d => !d.FromIso && rtChecks[d.Key].Checked && !File.Exists(RtCatalog.PathOf(d))).ToArray())));
-            bar.Controls.Add(Button("Mở thư mục runtimes", (s, e) => { try { Process.Start(RtCatalog.Dir); } catch { } }));
-            chRtPre = new CheckBox
-            {
-                Text = "Cài sẵn trong lúc cài Windows (vào Desktop là có, không phải chờ)", AutoSize = true, Checked = true,
-                Margin = new Padding(Ui.S(12), Ui.S(9), Ui.S(3), Ui.S(3))
-            };
-            tip2.SetToolTip(chRtPre, "Cài ở bước specialize (khi bật autounattend) và SetupComplete.cmd — chạy bằng quyền SYSTEM trước màn hình đăng nhập.\nNếu vì lý do nào đó chưa cài được, tool tự cài lại ở lần đăng nhập đầu.");
-            bar.Controls.Add(chRtPre);
-            t.Controls.Add(bar, 0, r);
-            t.SetColumnSpan(bar, 4);
-            RtRefresh();
-            return Group("Phần mềm nền: C++, Java, Python, .NET  (tải 1 lần, lưu cạnh tool — tự cài im lặng ở lần đăng nhập đầu, trước khi mở app)", t);
-        }
-
-        void RtRefresh()
-        {
-            foreach (var d in RtCatalog.All)
-            {
-                if (d.FromIso || rtBusy.Contains(d.Key)) continue;
-                string f = RtCatalog.PathOf(d);
-                bool ok = File.Exists(f);
-                string ver = cfg.Get("rtver_" + d.Key);
-                rtStatus[d.Key].Text = ok
-                    ? string.Format("Đã tải{0} · {1:0.0} MB · {2:dd/MM/yyyy}", ver != "" ? " " + ver : "", new FileInfo(f).Length / 1048576.0, File.GetLastWriteTime(f))
-                    : "Chưa tải — " + d.Note;
-                rtStatus[d.Key].ForeColor = ok ? Color.DarkGreen : Color.DimGray;
-                rtBtns[d.Key].Text = ok ? "Tải lại" : "Tải";
-                rtBtns[d.Key].Enabled = true;
-            }
-        }
-
-        void RtDownload(RtDef[] list)
-        {
-            list = list.Where(d => !rtBusy.Contains(d.Key)).ToArray();
-            if (list.Length == 0) { RtRefresh(); return; }
-            foreach (var d in list)
-            {
-                rtBusy.Add(d.Key);
-                rtBtns[d.Key].Enabled = false;
-                rtStatus[d.Key].Text = "Đang chờ tải...";
-                rtStatus[d.Key].ForeColor = Accent;
-            }
-            new Thread(() =>
-            {
-                foreach (var d in list)
-                {
-                    var def = d;
-                    int last = -1;
-                    try
-                    {
-                        UI(() => rtStatus[def.Key].Text = "Đang tải...");
-                        string ver = RtCatalog.Download(def, p =>
-                        {
-                            if (p == last) return;
-                            last = p;
-                            UI(() => rtStatus[def.Key].Text = "Đang tải... " + p + "%");
-                        });
-                        UI(() =>
-                        {
-                            cfg.Set("rtver_" + def.Key, ver ?? "");
-                            rtChecks[def.Key].Checked = true;
-                            rtBusy.Remove(def.Key);
-                            SaveCfg();
-                            RtRefresh();
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        string msg = ex.Message;
-                        UI(() =>
-                        {
-                            rtBusy.Remove(def.Key);
-                            RtRefresh();
-                            rtStatus[def.Key].Text = "Lỗi tải: " + msg;
-                            rtStatus[def.Key].ForeColor = Color.Red;
-                        });
-                    }
-                }
-            }) { IsBackground = true }.Start();
-        }
-
         TextBox DriverRow(TableLayoutPanel t, int r, string label, string filter, string url, string dlKey = null)
         {
             t.Controls.Add(LabelIn(label), 0, r);
@@ -3123,10 +2815,7 @@ namespace Win11Builder
             autoAppRel = cfg.Get("autoapp");
             cbArgs.Text = cfg.Get("autoapp_args");
             chAppNet.Checked = cfg.Get("autoapp_net", "1") == "1";
-            chRtPre.Checked = cfg.Get("rt_prelogon", "1") == "1";
             RefreshAutoApp();
-            foreach (var k in cfg.Get("rt_on").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
-                if (rtChecks.ContainsKey(k.Trim()) && !RtCatalog.Get(k.Trim()).FromIso) rtChecks[k.Trim()].Checked = true;
             HashSet<string> tw;
             if (cfg.Get("tweaks_set") == "1")
                 tw = new HashSet<string>(cfg.Get("tweaks").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()));
@@ -3166,8 +2855,6 @@ namespace Win11Builder
             cfg.Set("autoapp", autoAppRel);
             cfg.Set("autoapp_args", cbArgs.Text.Trim());
             cfg.Set("autoapp_net", chAppNet.Checked ? "1" : "0");
-            cfg.Set("rt_prelogon", chRtPre.Checked ? "1" : "0");
-            cfg.Set("rt_on", string.Join(",", RtCatalog.All.Where(d => !d.FromIso && rtChecks[d.Key].Checked).Select(d => d.Key)));
             cfg.Set("tweaks_set", "1");
             cfg.Set("tweaks", string.Join(",", tweakOn));
             cfg.Set("ctx_set", "1");
@@ -3328,20 +3015,6 @@ namespace Win11Builder
                 FindLangPackages(j.LangDir, out lp, out fods);
                 if (lp == null) { Warn("Thư mục gói tiếng Việt không có gói ngôn ngữ vi-vn.\nMở \"Ngôn ngữ Windows\" ở tab 4 để chọn lại hoặc bỏ chọn."); return; }
             }
-            var spExtra = new List<string>();
-            var rtSel = RtCatalog.All.Where(d => !d.FromIso && rtChecks[d.Key].Checked).ToList();
-            if (rtSel.Count > 0)
-            {
-                var miss = rtSel.Where(d => !File.Exists(RtCatalog.PathOf(d))).Select(d => d.Name).ToList();
-                if (miss.Count > 0) { Warn("Chưa tải bộ cài:\n• " + string.Join("\n• ", miss) + "\n\nBấm \"Tải các mục đã chọn\" ở tab 3, hoặc bỏ chọn."); return; }
-                if (rtBusy.Count > 0) { Warn("Đang tải phần mềm nền — đợi tải xong rồi build."); return; }
-                j.RtFiles = rtSel.Select(d => RtCatalog.PathOf(d)).ToList();
-                j.RtCmd = RtCatalog.InstallCmd(rtSel);
-                // Dự phòng: nếu chưa cài được trước khi đăng nhập thì cài ở lần đăng nhập đầu
-                cmds.Add(new[] { "cmd /c if not exist \"" + RtCatalog.DoneFile + "\" \"" + RtCatalog.CmdFile + "\"", "W11B Runtimes" });
-                j.RtPreLogon = chRtPre.Checked;
-                if (j.RtPreLogon) spExtra.Add("cmd.exe /c \"" + RtCatalog.CmdFile + "\"");
-            }
             if (autoAppRel != "")
             {
                 if (j.Folder == "" || !File.Exists(Path.Combine(j.Folder, autoAppRel))) { Warn("Không tìm thấy app mở lần đầu trong thư mục vào C:\\. Chọn lại app."); return; }
@@ -3378,7 +3051,7 @@ namespace Win11Builder
                 }
                 if (ua.EditionKey() == null)
                     Log("Cảnh báo: không có key cài đặt chung cho \"" + ua.Edition + "\" — Windows có thể vẫn hỏi key.", Color.DarkOrange);
-                j.UnattendXml = Unattend.Build(ua, cmds, spExtra);
+                j.UnattendXml = Unattend.Build(ua, cmds);
                 j.UnattendDesc = ua.Summary() + (cmds.Count > 0 ? " · " + cmds.Count + " lệnh lần đầu đăng nhập" : "");
             }
             else if (cmds.Count > 0)
@@ -3641,24 +3314,6 @@ namespace Win11Builder
                         Directory.CreateDirectory(sd);
                         File.Copy(j.Script, Path.Combine(sd, Path.GetFileName(j.Script)), true);
                         Log("   Chép script lần đầu đăng nhập: " + Path.GetFileName(j.Script));
-                    }
-                    if (j.RtFiles.Count > 0)
-                    {
-                        string sd = Path.Combine(mnt, @"Windows\Setup\Scripts\W11B\Runtimes");
-                        Directory.CreateDirectory(sd);
-                        foreach (var f in j.RtFiles) File.Copy(f, Path.Combine(sd, Path.GetFileName(f)), true);
-                        File.WriteAllText(Path.Combine(sd, "CaiRuntime.cmd"), j.RtCmd, Encoding.ASCII);
-                        if (j.RtPreLogon)
-                        {
-                            // SetupComplete.cmd: chạy bằng quyền SYSTEM sau khi cài xong, trước màn hình đăng nhập
-                            // (Windows bỏ qua file này trên máy có key OEM trong BIOS — khi đó đã có lệnh ở bước specialize / lần đăng nhập đầu)
-                            string scDir = Path.Combine(mnt, @"Windows\Setup\Scripts");
-                            string sc = Path.Combine(scDir, "SetupComplete.cmd");
-                            string line = "if not exist \"" + RtCatalog.DoneFile + "\" call \"" + RtCatalog.CmdFile + "\"\r\n";
-                            string old = File.Exists(sc) ? File.ReadAllText(sc) : "@echo off\r\n";
-                            if (!old.Contains("CaiRuntime.cmd")) File.WriteAllText(sc, old.TrimEnd() + "\r\n" + line, Encoding.ASCII);
-                        }
-                        Log("   Thêm phần mềm nền: " + string.Join(", ", j.RtFiles.Select(Path.GetFileName)));
                     }
                     if (j.AppCmd != null)
                     {
