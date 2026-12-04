@@ -1,0 +1,8 @@
+config.json
+*.exe
+*.new
+*.part
+runtimes/
+drivers/
+tools/
+W11B_Temp/
